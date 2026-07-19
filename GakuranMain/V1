@@ -1,0 +1,1727 @@
+-- Gakuran Hub by YewsWsi
+-- [Gakuran] - [V1.0.0]
+
+--// ============================ Load Obsidian ============================
+if _G._gakuranHubUnload then
+    pcall(_G._gakuranHubUnload)
+    _G._gakuranHubUnload = nil
+end
+
+local obsidianRepo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
+local Library = loadstring(game:HttpGet(obsidianRepo .. "Library.lua"))()
+local ThemeManager, SaveManager
+
+local okTheme, themeFunc = pcall(function() return loadstring(game:HttpGet(obsidianRepo .. "addons/ThemeManager.lua"))() end)
+if okTheme and themeFunc then
+    ThemeManager = themeFunc
+else
+    ThemeManager = { SetLibrary = function() end, SetFolder = function() end, ApplyToTab = function() end }
+end
+
+local okSave, saveFunc = pcall(function() return loadstring(game:HttpGet(obsidianRepo .. "addons/SaveManager.lua"))() end)
+if okSave and saveFunc then
+    SaveManager = saveFunc
+else
+    SaveManager = { SetLibrary = function() end, IgnoreThemeSettings = function() end, SetIgnoreIndexes = function() end, SetFolder = function() end, BuildConfigSection = function() end, LoadAutoloadConfig = function() end }
+end
+
+local Toggles = Library.Toggles
+local Options = Library.Options
+
+--// Services
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local CoreGui = game:GetService("CoreGui")
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+local HttpService = game:GetService("HttpService")
+local LocalPlayer = Players.LocalPlayer
+
+--// ============================ Custom Config ============================
+local CONFIG_FILE = "GakuranHubConfig.json"
+
+local Config = {
+    parries = {},
+    blacklist = {},
+    hud = { health = false, stamina = false, m2cooldown = false, ping = false, fps = false, combatTimer = false },
+    autoParry = { master = true, autoAll = true, autoDodge = false },
+    autoCombat = { punch = false, heavy = false, grip = false, carry = false, sprintAttack = false },
+    combatAssist = { blockLook = false, autoLook = false, antiGrapple = false, autoBlock = false, autoParryLegacy = false },
+    parrySettings = { offset = -75, blockHold = 400, maxRange = 15, dodgeAngle = 60 },
+    combatSettings = { m1Delay = 0.18, m2Delay = 0.35, attackRange = 14, heavyRange = 10, blockRange = 10 },
+    autoRhythm = { master = false, perfect = 70, good = 15, okay = 10, bad = 4, miss = 1, bballGreen = false, autoSteal = false },
+    misc = { 
+        noSlow = false, noclip = false, autoRespawn = false, fullbright = false, noFog = false, 
+        removeEffects = false, hideName = false, m2Display = false, unlockFPS = false, 
+        infStamina = false, autoSprint = false, noFall = false, infHealth = false, infJump = false,
+        walkSpeed = 16, jumpPower = 50, disableShadows = false, disableBloom = false, antiAfk = false,
+        antiRagdoll = false, antiStun = false
+    },
+    teleport = { target = "" },
+}
+
+local canWrite = (typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function")
+local configDirty = false
+
+local function saveCustomConfig()
+    if not canWrite then return end
+    pcall(function() writefile(CONFIG_FILE, HttpService:JSONEncode(Config)) end)
+end
+
+task.spawn(function()
+    while true do
+        task.wait(5)
+        if configDirty then
+            configDirty = false
+            saveCustomConfig()
+        end
+    end
+end)
+
+local function markConfigDirty() configDirty = true end
+
+local function loadCustomConfig()
+    if not canWrite then return end
+    pcall(function()
+        if isfile(CONFIG_FILE) then
+            local data = HttpService:JSONDecode(readfile(CONFIG_FILE))
+            if typeof(data) == "table" then
+                for k, v in pairs(data) do
+                    if Config[k] ~= nil then
+                        if type(Config[k]) == "table" and type(v) == "table" then
+                            for subK, subV in pairs(v) do Config[k][subK] = subV end
+                        else
+                            Config[k] = v
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+loadCustomConfig()
+
+--// ============================ Draggable GUI Manager (Simplified) ============================
+local DraggableGUIs = {}
+
+local function createDraggableFrame(name, title, width, height, defaultPos)
+    local gui = Instance.new("ScreenGui")
+    gui.Name = name .. "GUI"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 999
+    pcall(function() gui.Parent = (typeof(gethui) == "function" and gethui()) or CoreGui end)
+    gui.Enabled = false
+
+    local frame = Instance.new("Frame")
+    frame.Name = "MainFrame"
+    frame.Parent = gui
+    frame.Size = UDim2.new(0, width, 0, height)
+    frame.Position = defaultPos or UDim2.new(1, -width - 10, 0, 10)
+    frame.BackgroundTransparency = 1
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.Draggable = true
+
+    return { gui = gui, frame = frame }
+end
+
+local function createHealthBarGUI()
+    local data = createDraggableFrame("HealthBar", "HEALTH", 200, 36, UDim2.new(1, -210, 0, 10))
+    local frame = data.frame
+
+    local hpLabel = Instance.new("TextLabel")
+    hpLabel.Parent = frame
+    hpLabel.Size = UDim2.new(1, 0, 0, 16)
+    hpLabel.Position = UDim2.new(0, 0, 0, 0)
+    hpLabel.BackgroundTransparency = 1
+    hpLabel.Text = "[100/100 HEALTH]"
+    hpLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    hpLabel.TextSize = 11
+    hpLabel.Font = Enum.Font.Code
+    hpLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+    local barBg = Instance.new("Frame")
+    barBg.Parent = frame
+    barBg.Size = UDim2.new(1, 0, 0, 8)
+    barBg.Position = UDim2.new(0, 0, 0, 18)
+    barBg.BackgroundColor3 = Color3.fromRGB(200, 200, 200)
+    barBg.BorderSizePixel = 0
+    Instance.new("UICorner", barBg).CornerRadius = UDim.new(0, 2)
+
+    local barFill = Instance.new("Frame")
+    barFill.Parent = barBg
+    barFill.Size = UDim2.new(1, 0, 1, 0)
+    barFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    barFill.BorderSizePixel = 0
+    Instance.new("UICorner", barFill).CornerRadius = UDim.new(0, 2)
+
+    local updateConn = RunService.Heartbeat:Connect(function()
+        if not data.gui.Enabled then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            local hp = math.floor(hum.Health)
+            local maxHp = math.floor(hum.MaxHealth)
+            hpLabel.Text = "[" .. hp .. "/" .. maxHp .. " HEALTH]"
+            barFill.Size = UDim2.new(math.clamp(hp / maxHp, 0, 1), 0, 1, 0)
+        end
+    end)
+
+    return data, updateConn
+end
+
+local function createStaminaBarGUI()
+    local data = createDraggableFrame("StaminaBar", "STAMINA", 200, 36, UDim2.new(1, -210, 0, 50))
+    local frame = data.frame
+
+    local stamLabel = Instance.new("TextLabel")
+    stamLabel.Parent = frame
+    stamLabel.Size = UDim2.new(1, 0, 0, 16)
+    stamLabel.Position = UDim2.new(0, 0, 0, 0)
+    stamLabel.BackgroundTransparency = 1
+    stamLabel.Text = "[100/100 STAMINA]"
+    stamLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    stamLabel.TextSize = 11
+    stamLabel.Font = Enum.Font.Code
+    stamLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+    local barBg = Instance.new("Frame")
+    barBg.Parent = frame
+    barBg.Size = UDim2.new(1, 0, 0, 8)
+    barBg.Position = UDim2.new(0, 0, 0, 18)
+    barBg.BackgroundColor3 = Color3.fromRGB(200, 200, 200)
+    barBg.BorderSizePixel = 0
+    Instance.new("UICorner", barBg).CornerRadius = UDim.new(0, 2)
+
+    local barFill = Instance.new("Frame")
+    barFill.Parent = barBg
+    barFill.Size = UDim2.new(1, 0, 1, 0)
+    barFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    barFill.BorderSizePixel = 0
+    Instance.new("UICorner", barFill).CornerRadius = UDim.new(0, 2)
+
+    local updateConn = RunService.Heartbeat:Connect(function()
+        if not data.gui.Enabled then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        local stamina = char:GetAttribute("Stamina")
+        if typeof(stamina) == "number" then
+            stamLabel.Text = "[" .. math.floor(stamina) .. "/100 STAMINA]"
+            barFill.Size = UDim2.new(math.clamp(stamina / 100, 0, 1), 0, 1, 0)
+        end
+    end)
+
+    return data, updateConn
+end
+
+local function createPingDisplayGUI()
+    local data = createDraggableFrame("PingDisplay", "PING", 100, 20, UDim2.new(0, 10, 0, 10))
+    local frame = data.frame
+
+    local pingLabel = Instance.new("TextLabel")
+    pingLabel.Parent = frame
+    pingLabel.Size = UDim2.new(1, 0, 1, 0)
+    pingLabel.BackgroundTransparency = 1
+    pingLabel.Text = "Ping: 0ms"
+    pingLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    pingLabel.TextSize = 11
+    pingLabel.Font = Enum.Font.Code
+    pingLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+    local updateConn = RunService.Heartbeat:Connect(function()
+        if not data.gui.Enabled then return end
+        local ping = LocalPlayer:GetNetworkPing()
+        pingLabel.Text = "Ping: " .. math.floor(ping * 1000) .. "ms"
+    end)
+
+    return data, updateConn
+end
+
+local function createFPSDisplayGUI()
+    local data = createDraggableFrame("FPSDisplay", "FPS", 80, 20, UDim2.new(0, 10, 0, 35))
+    local frame = data.frame
+
+    local fpsLabel = Instance.new("TextLabel")
+    fpsLabel.Parent = frame
+    fpsLabel.Size = UDim2.new(1, 0, 1, 0)
+    fpsLabel.BackgroundTransparency = 1
+    fpsLabel.Text = "FPS: 60"
+    fpsLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    fpsLabel.TextSize = 11
+    fpsLabel.Font = Enum.Font.Code
+    fpsLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+    local frameCount = 0
+    local lastTime = os.clock()
+    local updateConn = RunService.Heartbeat:Connect(function()
+        if not data.gui.Enabled then return end
+        frameCount = frameCount + 1
+        local now = os.clock()
+        if now - lastTime >= 1 then
+            fpsLabel.Text = "FPS: " .. frameCount
+            frameCount = 0
+            lastTime = now
+        end
+    end)
+
+    return data, updateConn
+end
+
+local function createCombatTimerGUI()
+    local data = createDraggableFrame("CombatTimer", "COMBAT TIMER", 120, 20, UDim2.new(0, 10, 0, 60))
+    local frame = data.frame
+
+    local timerLabel = Instance.new("TextLabel")
+    timerLabel.Parent = frame
+    timerLabel.Size = UDim2.new(1, 0, 1, 0)
+    timerLabel.BackgroundTransparency = 1
+    timerLabel.Text = "In Combat: No"
+    timerLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    timerLabel.TextSize = 11
+    timerLabel.Font = Enum.Font.Code
+    timerLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+    local inCombat = false
+    local combatStart = 0
+    local updateConn = RunService.Heartbeat:Connect(function()
+        if not data.gui.Enabled then return end
+        local char = LocalPlayer.Character
+        if char then
+            local combat = char:GetAttribute("InCombat")
+            if combat == true then
+                if not inCombat then
+                    inCombat = true
+                    combatStart = os.clock()
+                end
+                timerLabel.Text = "In Combat: " .. math.floor(os.clock() - combatStart) .. "s"
+                timerLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+            else
+                inCombat = false
+                timerLabel.Text = "In Combat: No"
+                timerLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+            end
+        end
+    end)
+
+    return data, updateConn
+end
+
+--// Store all GUI data
+local guiData = {
+    health = { data = nil, conn = nil },
+    stamina = { data = nil, conn = nil },
+    ping = { data = nil, conn = nil },
+    fps = { data = nil, conn = nil },
+    combatTimer = { data = nil, conn = nil },
+}
+
+--// ============================ Core Functions ============================
+local callClientFunction
+for _, sandbox in pairs(getgc(true)) do
+    if type(sandbox) == "table" and rawget(sandbox, "callClientFunction") then
+        callClientFunction = sandbox.callClientFunction
+        break
+    end
+end
+
+if not callClientFunction then
+    local CombatSystemClient = ReplicatedStorage:FindFirstChild("CombatSystemClient")
+    callClientFunction = function(actionType, moduleName, funcName, ...)
+        local character = LocalPlayer.Character
+        if not character then return end
+        local playerData = character:FindFirstChild("PlayerData")
+        local combatType = playerData and playerData:GetAttribute("CombatType") or "Base"
+        if CombatSystemClient then
+            local folder = CombatSystemClient:FindFirstChild(actionType)
+            local style = folder and folder:FindFirstChild(combatType)
+            local mod = style and style:FindFirstChild(moduleName)
+            if mod then
+                local loaded = require(mod)
+                if loaded and type(loaded[funcName]) == "function" then
+                    return loaded[funcName](...)
+                end
+            end
+        end
+    end
+end
+
+local function simulateKeyPress(keyCode, holdTime)
+    holdTime = holdTime or 0.05
+    VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
+    task.wait(holdTime)
+    VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
+end
+
+local function getNearestEnemy(myHRP, maxDist)
+    local nearest, nearestDist = nil, maxDist
+    for _, plr in pairs(Players:GetPlayers()) do
+        if plr == LocalPlayer then continue end
+        local char = plr.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            local d = (myHRP.Position - hrp.Position).Magnitude
+            if d < nearestDist then
+                nearestDist = d
+                nearest = hrp
+            end
+        end
+    end
+    return nearest, nearestDist
+end
+
+local function canAttack(myChar)
+    if not myChar then return false end
+    if myChar:GetAttribute("Ragdoll") == true then return false end
+    if myChar:GetAttribute("Downed") == true then return false end
+    if myChar:GetAttribute("Stunned") == true then return false end
+    if myChar:GetAttribute("Blocking") == true then return false end
+    local states = myChar:FindFirstChild("States")
+    if states then
+        local beingGripped = states:FindFirstChild("BeingGripped")
+        if beingGripped and beingGripped:IsA("ObjectValue") and beingGripped.Value ~= nil then return false end
+        local beingCarried = states:FindFirstChild("BeingCarried")
+        if beingCarried and beingCarried:IsA("ObjectValue") and beingCarried.Value ~= nil then return false end
+    end
+    return true
+end
+
+local function getEvasiveDirectionRelative(myHRP, enemyHRP)
+    local headingVector = Vector3.new(enemyHRP.Position.X - myHRP.Position.X, 0, enemyHRP.Position.Z - myHRP.Position.Z)
+    if headingVector.Magnitude < 0.1 then return "Forward" end
+    headingVector = headingVector.Unit
+    local localDirection = myHRP.CFrame:VectorToObjectSpace(headingVector)
+    if math.abs(localDirection.Z) > math.abs(localDirection.X) then
+        return localDirection.Z < 0 and "Forward" or "Backward"
+    else
+        return localDirection.X < 0 and "Left" or "Right"
+    end
+end
+
+local function forceLookAt(myHRP, enemyHRP, duration)
+    if not myHRP or not enemyHRP then return end
+    local bindName = "GSE_ForceLook_" .. tostring(math.random(1, 1e9))
+    local startTime = os.clock()
+    RunService:BindToRenderStep(bindName, Enum.RenderPriority.Camera.Value + 1, function()
+        if not myHRP.Parent or not enemyHRP.Parent or (os.clock() - startTime) >= duration then
+            RunService:UnbindFromRenderStep(bindName)
+            return
+        end
+        local myChar = LocalPlayer.Character
+        if myChar then
+            if myChar:GetAttribute("Ragdoll") == true or myChar:GetAttribute("Downed") == true or myChar:GetAttribute("Stunned") == true or myChar:GetAttribute("Grappling") == true then
+                RunService:UnbindFromRenderStep(bindName)
+                return
+            end
+        end
+        local targetPos = Vector3.new(enemyHRP.Position.X, myHRP.Position.Y, enemyHRP.Position.Z)
+        myHRP.CFrame = CFrame.new(myHRP.Position, targetPos)
+    end)
+end
+
+--// ============================ Combat Animation Database ============================
+local StrictCombatMovements = {}
+
+local function indexStrictCombatAnimations()
+    local animationsFolder = ReplicatedStorage:FindFirstChild("Animations")
+    if not animationsFolder then return end
+    local combatFolder = animationsFolder:FindFirstChild("Combat")
+    if not combatFolder then return end
+
+    for _, styleFolder in pairs(combatFolder:GetChildren()) do
+        if styleFolder:IsA("Folder") then
+            for _, anim in pairs(styleFolder:GetDescendants()) do
+                if not anim:IsA("Animation") or anim.AnimationId == "" then continue end
+                local cleanId = string.match(anim.AnimationId, "%d+")
+                if not cleanId then continue end
+                local nameUpper = string.upper(anim.Name)
+                local isM2 = not not (string.find(nameUpper, "M2") or string.find(nameUpper, "BREAK"))
+                local isEHit = not not string.find(nameUpper, "EHIT")
+                local isM1 = not not string.find(nameUpper, "M1")
+                if isM2 or isEHit or isM1 or string.find(nameUpper, "ATTACK") or string.find(nameUpper, "PUNCH") or string.find(nameUpper, "KICK") then
+                    StrictCombatMovements[cleanId] = {
+                        Style = styleFolder.Name,
+                        Name = anim.Name,
+                        IsHeavy = isM2,
+                        IsEHit = isEHit,
+                        ComboIndex = tonumber(string.match(anim.Name, "^(%d+)")) or 1,
+                    }
+                end
+            end
+        end
+    end
+end
+indexStrictCombatAnimations()
+
+--// ============================ Auto Parry Engine ============================
+local M1_BASE_DELAY = { BaseCombat = 0.22, BasicAnims = 0.22, BoxingAnims = 0.19, CaipoeiraAnims = 0.25, HakariAnims = 0.21, HakariOtherAnims = 0.21, KarateAnims = 0.22, KureAnims = 0.20, MuayThaiAnims = 0.20, SluggerAnims = 0.24, StrikerAnims = 0.21, WrestlingAnims = 0.28, Grappling = 0.30 }
+local M2_BASE_DELAY = { BaseCombat = 0.38, BasicAnims = 0.38, BoxingAnims = 0.32, CaipoeiraAnims = 0.40, HakariAnims = 0.35, HakariOtherAnims = 0.35, KarateAnims = 0.36, KureAnims = 0.34, MuayThaiAnims = 0.33, SluggerAnims = 0.36, StrikerAnims = 0.34, WrestlingAnims = 0.42, Grappling = 0.42 }
+local COMBO_SHAVE = {0, -0.015, -0.028, -0.038}
+local MAX_REACH_DISTANCE = 14.0
+
+local function monitorAnimator(enemyPlayer, animator)
+    animator.AnimationPlayed:Connect(function(track)
+        if enemyPlayer == LocalPlayer then return end
+        if not Toggles.AutoParry.Value then return end
+
+        local trackId = string.match(track.Animation.AnimationId, "%d+")
+        if not trackId then return end
+
+        local moveData = StrictCombatMovements[trackId]
+        if not moveData then return end
+
+        local myChar = LocalPlayer.Character
+        local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        local enemyChar = enemyPlayer.Character
+        local enemyHRP = enemyChar and enemyChar:FindFirstChild("HumanoidRootPart")
+        if not myHRP or not enemyHRP then return end
+        if (myHRP.Position - enemyHRP.Position).Magnitude > Options.MaxRange.Value then return end
+
+        local isM2 = moveData.IsHeavy
+        local isEHit = moveData.IsEHit
+        local comboIndex = moveData.ComboIndex
+        local styleName = moveData.Style
+
+        local fired = false
+        local markerConns = {}
+        local stopConn
+        local fallbackThread
+
+        local function cleanup()
+            for _, c in ipairs(markerConns) do pcall(c.Disconnect, c) end
+            if stopConn then pcall(stopConn.Disconnect, stopConn) end
+            if fallbackThread then pcall(task.cancel, fallbackThread) end
+        end
+
+        local function doParryAction()
+            if fired then return end
+            fired = true
+            cleanup()
+
+            local mc = LocalPlayer.Character
+            local mh = mc and mc:FindFirstChild("HumanoidRootPart")
+            local ec = enemyPlayer.Character
+            local eh = ec and ec:FindFirstChild("HumanoidRootPart")
+            if not mh or not eh then return end
+            if mc:GetAttribute("Grappling") == true then return end
+
+            local states = mc:FindFirstChild("States")
+            if states then
+                local beingGripped = states:FindFirstChild("BeingGripped")
+                if beingGripped and beingGripped:IsA("ObjectValue") and beingGripped.Value ~= nil then return end
+            end
+
+            if Toggles.AutoDodge.Value then
+                task.spawn(function()
+                    local c = LocalPlayer.Character
+                    if c:GetAttribute("EvasiveCooldown") then return end
+                    if c:GetAttribute("Grappling") == true then return end
+                    local dir = getEvasiveDirectionRelative(mh, eh)
+                    pcall(function() callClientFunction("Combat", "Evasive", "Evasive", dir) end)
+                end)
+            end
+
+            if Toggles.AutoAll.Value or Config.parries[trackId] then
+                task.spawn(function()
+                    local c = LocalPlayer.Character
+                    if c:GetAttribute("Grappling") == true then return end
+                    local offset = Options.TimingOffset.Value / 1000
+                    local hold = Options.BlockHold.Value / 1000
+                    local sigs = {
+                        {"Combat", "Block", "Block"},
+                        {"Combat", "Block", "OnBlockActivated"},
+                        {"Block", "Block", "Block"},
+                    }
+                    for _, s in ipairs(sigs) do
+                        pcall(function() callClientFunction(s[1], s[2], s[3]) end)
+                    end
+                    task.wait(hold)
+                    pcall(function() callClientFunction("Combat", "Block", "Unblock") end)
+                    pcall(function() callClientFunction("Combat", "Block", "OnBlockDeactivated") end)
+                    pcall(function() callClientFunction("Block", "Block", "Unblock") end)
+                end)
+            end
+        end
+
+        for _, markerName in ipairs({"Hitbox", "Hit", "HitboxOpen", "Attack", "Strike", "Impact", "Fire"}) do
+            local c = track:GetMarkerReachedSignal(markerName):Connect(doParryAction)
+            table.insert(markerConns, c)
+        end
+
+        stopConn = track.Stopped:Connect(cleanup)
+
+        local fireAt
+        if isM2 then
+            fireAt = math.max(0.03, (M2_BASE_DELAY[styleName] or 0.37) - 0.045)
+        else
+            local base = M1_BASE_DELAY[styleName] or 0.22
+            if isEHit then base = base * 0.82 end
+            local shave = COMBO_SHAVE[math.clamp(comboIndex, 1, 4)] or -0.038
+            fireAt = math.max(0.03, math.max(0.07, base + shave) - 0.045)
+        end
+
+        fallbackThread = task.delay(fireAt, doParryAction)
+    end)
+end
+
+local function setupPlayerTracking(player)
+    if player == LocalPlayer then return end
+    player.CharacterAdded:Connect(function(char)
+        local humanoid = char:WaitForChild("Humanoid", 5)
+        local animator = humanoid and humanoid:WaitForChild("Animator", 5)
+        if animator then monitorAnimator(player, animator) end
+    end)
+    if player.Character then
+        local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+        local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+        if animator then monitorAnimator(player, animator) end
+    end
+end
+
+Players.PlayerAdded:Connect(setupPlayerTracking)
+for _, p in pairs(Players:GetPlayers()) do setupPlayerTracking(p) end
+
+--// ============================ Auto Combat Loops ============================
+-- Auto Punch (M1)
+task.spawn(function()
+    local autoAttackM1Holding = false
+    while true do
+        task.wait(0.08)
+        if not Config.autoCombat.punch then
+            if autoAttackM1Holding then
+                pcall(function() callClientFunction("Combat", "M1", "Hold", "Stop") end)
+                autoAttackM1Holding = false
+            end
+            continue
+        end
+
+        local myChar = LocalPlayer.Character
+        local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if not myHRP or not canAttack(myChar) then
+            if autoAttackM1Holding then
+                pcall(function() callClientFunction("Combat", "M1", "Hold", "Stop") end)
+                autoAttackM1Holding = false
+            end
+            continue
+        end
+
+        local enemyHRP, dist = getNearestEnemy(myHRP, Config.combatSettings.attackRange or 14)
+        if enemyHRP then
+            if myChar:GetAttribute("Grappling") == true then continue end
+            local states = myChar:FindFirstChild("States")
+            local gripped = states and states:FindFirstChild("BeingGripped")
+            if gripped and gripped:IsA("ObjectValue") and gripped.Value ~= nil then continue end
+
+            if not autoAttackM1Holding then
+                pcall(function() callClientFunction("Combat", "M1", "Hold", "Start") end)
+                autoAttackM1Holding = true
+            end
+            task.wait(Config.combatSettings.m1Delay or 0.18)
+            pcall(function() callClientFunction("Combat", "M1", "Hold", "Stop") end)
+            autoAttackM1Holding = false
+            task.wait(0.05)
+        else
+            if autoAttackM1Holding then
+                pcall(function() callClientFunction("Combat", "M1", "Hold", "Stop") end)
+                autoAttackM1Holding = false
+            end
+        end
+    end
+end)
+
+-- Auto Heavy (M2)
+task.spawn(function()
+    while true do
+        task.wait(0.15)
+        if not Config.autoCombat.heavy then continue end
+
+        local myChar = LocalPlayer.Character
+        local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if not myHRP or myChar:GetAttribute("M2Cooldown") == true then continue end
+
+        local nearestEnemyHRP = nil
+        local nearestDist = Config.combatSettings.heavyRange or 10
+        for _, plr in pairs(Players:GetPlayers()) do
+            if plr == LocalPlayer then continue end
+            local enemyChar = plr.Character
+            local enemyHRP = enemyChar and enemyChar:FindFirstChild("HumanoidRootPart")
+            if enemyHRP then
+                local dist = (myHRP.Position - enemyHRP.Position).Magnitude
+                if dist <= nearestDist then
+                    nearestDist = dist
+                    nearestEnemyHRP = enemyHRP
+                end
+            end
+        end
+
+        if nearestEnemyHRP then
+            if myChar:GetAttribute("Grappling") == true then continue end
+            local states = myChar:FindFirstChild("States")
+            local gripped = states and states:FindFirstChild("BeingGripped")
+            if gripped and gripped:IsA("ObjectValue") and gripped.Value ~= nil then continue end
+            pcall(function() callClientFunction("Combat", "M2", "OnM2Activated") end)
+            task.wait(Config.combatSettings.m2Delay or 0.35)
+        end
+    end
+end)
+
+-- Auto Grip/Carry
+task.spawn(function()
+    local knockedActionDebounce = {}
+    local isActionInProgress = false
+
+    while true do
+        task.wait(0.15)
+        if not (Config.autoCombat.grip or Config.autoCombat.carry) then
+            isActionInProgress = false
+            continue
+        end
+
+        local myChar = LocalPlayer.Character
+        local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if not myHRP then continue end
+
+        if isActionInProgress then continue end
+
+        local rayParams = RaycastParams.new()
+        rayParams.FilterType = Enum.RaycastFilterType.Exclude
+        rayParams.FilterDescendantsInstances = { LocalPlayer.Character }
+        local result = workspace:Raycast(myHRP.Position, Vector3.new(0, -6, 0), rayParams)
+        if not (result and result.Instance) then continue end
+
+        local targetChar = result.Instance:FindFirstAncestorOfClass("Model")
+        if not targetChar then continue end
+        if targetChar:GetAttribute("Downed") ~= true then continue end
+
+        local key = targetChar
+        if knockedActionDebounce[key] and os.clock() - knockedActionDebounce[key] < 2 then continue end
+        knockedActionDebounce[key] = os.clock()
+
+        isActionInProgress = true
+        if Config.autoCombat.grip then
+            simulateKeyPress(Enum.KeyCode.B)
+        elseif Config.autoCombat.carry then
+            simulateKeyPress(Enum.KeyCode.V)
+        end
+        task.wait(0.5)
+        isActionInProgress = false
+    end
+end)
+
+-- Auto Sprint Attack
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        if not Config.autoCombat.sprintAttack then continue end
+        
+        local myChar = LocalPlayer.Character
+        if not myChar then continue end
+        
+        local hum = myChar:FindFirstChildOfClass("Humanoid")
+        if hum and hum.MoveDirection.Magnitude > 1 then
+            local myHRP = myChar:FindFirstChild("HumanoidRootPart")
+            if myHRP then
+                local enemyHRP, dist = getNearestEnemy(myHRP, Config.combatSettings.attackRange or 14)
+                if enemyHRP then
+                    pcall(function() callClientFunction("Combat", "M1", "OnM1Activated") end)
+                    task.wait(0.1)
+                end
+            end
+        end
+    end
+end)
+
+-- Auto Block
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        if not Config.combatAssist.autoBlock then continue end
+        
+        local myChar = LocalPlayer.Character
+        if not myChar then continue end
+        
+        local myHRP = myChar:FindFirstChild("HumanoidRootPart")
+        if not myHRP then continue end
+        
+        local enemyHRP, dist = getNearestEnemy(myHRP, Config.combatSettings.blockRange or 10)
+        if enemyHRP then
+            pcall(function() callClientFunction("Combat", "Block", "Block") end)
+        else
+            pcall(function() callClientFunction("Combat", "Block", "Unblock") end)
+        end
+    end
+end)
+
+-- Anti-Grapple
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        if not Config.combatAssist.antiGrapple then continue end
+
+        local myChar = LocalPlayer.Character
+        if not myChar then continue end
+
+        local states = myChar:FindFirstChild("States")
+        if not states then continue end
+
+        local beingGripped = states:FindFirstChild("BeingGripped")
+        if beingGripped and beingGripped:IsA("ObjectValue") and beingGripped.Value ~= nil then
+            pcall(function() callClientFunction("Combat", "Grapple", "Escape") end)
+        end
+    end
+end)
+
+--// ============================ No Slow ============================
+local _noSlowConn = nil
+local POSTGRAPPLE_GRACE = 1.2
+local _lastGrappleEnd = 0
+
+local function activateNoSlow()
+    local myChar = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+    local hum = myChar:WaitForChild("Humanoid")
+    local baseWalk = hum.WalkSpeed
+    local baseJump = hum.JumpPower
+
+    hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+    hum:SetStateEnabled(Enum.HumanoidStateType.Physics, false)
+
+    local badAttrs = {"Stunned", "GuardBroken", "CantAnything"}
+
+    if _noSlowConn then _noSlowConn:Disconnect() end
+    _noSlowConn = RunService.Heartbeat:Connect(function()
+        if not Config.misc.noSlow then
+            _noSlowConn:Disconnect()
+            _noSlowConn = nil
+            return
+        end
+        local char = LocalPlayer.Character
+        local h = char and char:FindFirstChildOfClass("Humanoid")
+        if not char or not h then return end
+
+        if char:GetAttribute("Grappling") == true then
+            _lastGrappleEnd = os.clock()
+            return
+        end
+        if (os.clock() - _lastGrappleEnd) < POSTGRAPPLE_GRACE then return end
+
+        local states = char:FindFirstChild("States")
+        if states then
+            local beingGripped = states:FindFirstChild("BeingGripped")
+            if beingGripped and beingGripped:IsA("ObjectValue") and beingGripped.Value ~= nil then return end
+        end
+
+        if h.WalkSpeed ~= baseWalk then h.WalkSpeed = baseWalk end
+        if h.JumpPower ~= baseJump then h.JumpPower = baseJump end
+        if h.PlatformStand then h.PlatformStand = false end
+
+        local st = h:GetState()
+        if st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.Ragdoll then
+            h:ChangeState(Enum.HumanoidStateType.Running)
+        end
+
+        for _, attr in ipairs(badAttrs) do
+            if char:GetAttribute(attr) == true then
+                char:SetAttribute(attr, false)
+            end
+        end
+    end)
+end
+
+--// ============================ Noclip ============================
+local _noclipConn = nil
+local _noclipChar = nil
+
+local function _noclipSetup(char)
+    _noclipChar = char
+    if _noclipConn then _noclipConn:Disconnect() end
+    _noclipConn = RunService.Heartbeat:Connect(function()
+        if not Config.misc.noclip or not _noclipChar then return end
+        for _, part in ipairs(_noclipChar:GetDescendants()) do
+            if part:IsA("BasePart") and part.CanCollide then
+                part.CanCollide = false
+            end
+        end
+    end)
+end
+
+local function _noclipRestore()
+    if not _noclipChar then return end
+    for _, part in ipairs(_noclipChar:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.CanCollide = true
+        end
+    end
+end
+
+do
+    local c = LocalPlayer.Character
+    if c then _noclipSetup(c) end
+    LocalPlayer.CharacterAdded:Connect(function(char)
+        task.wait(0.5)
+        _noclipSetup(char)
+    end)
+end
+
+--// ============================ Auto Respawn ============================
+task.spawn(function()
+    while true do
+        task.wait(0.2)
+        if not Config.misc.autoRespawn then continue end
+
+        local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+        if not playerGui then continue end
+        local deathUI = playerGui:FindFirstChild("DeathUI")
+        if deathUI then
+            local frame = deathUI:FindFirstChildOfClass("Frame")
+            local heartBtn = frame and frame:FindFirstChild("HeartButton")
+            if heartBtn and heartBtn.Visible and heartBtn.Active then
+                local pos = heartBtn.AbsolutePosition + (heartBtn.AbsoluteSize / 2)
+                VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
+                task.wait(0.05)
+                VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
+            end
+        end
+    end
+end)
+
+--// ============================ Anti-Ragdoll & Anti-Stun ============================
+task.spawn(function()
+    while true do
+        task.wait(0.05)
+        if Config.misc.antiRagdoll then
+            local char = LocalPlayer.Character
+            if char then
+                char:SetAttribute("Ragdoll", false)
+                local states = char:FindFirstChild("States")
+                if states then
+                    local ragdoll = states:FindFirstChild("Ragdoll")
+                    if ragdoll and ragdoll:IsA("BoolValue") then
+                        ragdoll.Value = false
+                    end
+                end
+            end
+        end
+        if Config.misc.antiStun then
+            local char = LocalPlayer.Character
+            if char then
+                char:SetAttribute("Stunned", false)
+            end
+        end
+    end
+end)
+
+--// ============================ Anti-AFK ============================
+task.spawn(function()
+    while true do
+        task.wait(60)
+        if Config.misc.antiAfk then
+            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.W, false, game)
+            task.wait(0.05)
+            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+        end
+    end
+end)
+
+--// ============================ Teleport ============================
+local function refreshTeleportDropdown()
+    local values = {}
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            table.insert(values, p.Name)
+        end
+    end
+    if #values == 0 then
+        table.insert(values, "(no players)")
+    end
+    return values
+end
+
+--// ============================ Visuals ============================
+-- Hide Name
+local function findMyBillboard()
+    local myChar = LocalPlayer.Character
+    if not myChar then return nil end
+    local playersFolder = myChar:FindFirstChild("Players")
+    if playersFolder then
+        local billboard = playersFolder:FindFirstChild("PlayerInfoBillboard")
+        if billboard then return billboard end
+    end
+    return myChar:FindFirstChild("PlayerInfoBillboard", true)
+end
+
+local function setNameVisibility(visible)
+    local bill = findMyBillboard()
+    if bill then bill.Enabled = visible end
+end
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    if not Config.misc.hideName then return end
+    local playersFolder = char:WaitForChild("Players", 10)
+    if not playersFolder then return end
+    local billboard = playersFolder:WaitForChild("PlayerInfoBillboard", 10)
+    if billboard then billboard.Enabled = false end
+end)
+
+-- Fullbright
+local _fullbrightConn = nil
+local _visDefaults = { Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient, Brightness = Lighting.Brightness, GlobalShadows = Lighting.GlobalShadows }
+
+local function _enableFullbright()
+    if _fullbrightConn then return end
+    _fullbrightConn = RunService.RenderStepped:Connect(function()
+        if not Config.misc.fullbright then
+            _fullbrightConn:Disconnect()
+            _fullbrightConn = nil
+            return
+        end
+        Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+        Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+        Lighting.Brightness = 2
+        Lighting.GlobalShadows = false
+    end)
+end
+
+-- No Fog
+local _fogConn = nil
+local function _enableNoFog()
+    if _fogConn then return end
+    _fogConn = RunService.RenderStepped:Connect(function()
+        if not Config.misc.noFog then
+            _fogConn:Disconnect()
+            _fogConn = nil
+            return
+        end
+        Lighting.FogEnd = 9e9
+        Lighting.FogStart = 9e9
+        local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+        if atmo then atmo.Density = 0; atmo.Haze = 0; atmo.Glare = 0 end
+    end)
+end
+
+-- Remove Textures & Effects
+local function removeAllTexturesAndEffects()
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("BasePart") and obj.Material ~= Enum.Material.Plastic then
+            obj.Material = Enum.Material.Plastic
+        end
+        if obj:IsA("Decal") or obj:IsA("Texture") or obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
+            obj:Destroy()
+        end
+    end
+end
+
+-- Disable Shadows
+local function _disableShadows()
+    Lighting.GlobalShadows = not Config.misc.disableShadows
+end
+
+-- Disable Bloom
+local function _disableBloom()
+    for _, obj in ipairs(Lighting:GetDescendants()) do
+        if obj:IsA("BloomEffect") then
+            obj.Enabled = not Config.misc.disableBloom
+        end
+    end
+end
+
+-- Unlock FPS
+local function unlockFPS()
+    if Config.misc.unlockFPS then
+        setfpscap(999)
+        if UserSettings and UserSettings().GameSettings then
+            UserSettings().GameSettings.FramerateLimit = 0
+        end
+    else
+        setfpscap(60)
+    end
+end
+
+--// ============================ Obsidian Window ============================
+local Window = Library:CreateWindow({
+    Title = "Gakuran Hub",
+    Footer = "made by YewsWsi",
+    Center = true,
+    AutoShow = true,
+    Resizable = true,
+    ShowCustomCursor = true,
+    NotifySide = "Right",
+})
+
+--// ============================ Tabs ============================
+local Tabs = {
+    Main = Window:AddTab("Main"),
+    Combat = Window:AddTab("Combat"),
+    AutoParry = Window:AddTab("Auto Parry"),
+    AutoRhythm = Window:AddTab("Auto Rhythm"),
+    Misc = Window:AddTab("Misc/Fun"),
+    UISettings = Window:AddTab("UI Settings"),
+}
+
+--// ============================ Tab: Main ============================
+local HUDGroup = Tabs.Main:AddLeftGroupbox("HUD Settings")
+
+HUDGroup:AddToggle("HudHealth", {
+    Text = "Health Bar",
+    Default = Config.hud.health,
+    Callback = function(val)
+        Config.hud.health = val
+        markConfigDirty()
+        if val then
+            if not guiData.health.data then
+                local data, conn = createHealthBarGUI()
+                guiData.health.data = data
+                guiData.health.conn = conn
+                data.gui.Enabled = true
+            else
+                guiData.health.data.gui.Enabled = true
+            end
+        else
+            if guiData.health.data then
+                guiData.health.data.gui.Enabled = false
+            end
+        end
+    end,
+})
+
+HUDGroup:AddToggle("HudStamina", {
+    Text = "Stamina Bar",
+    Default = Config.hud.stamina,
+    Callback = function(val)
+        Config.hud.stamina = val
+        markConfigDirty()
+        if val then
+            if not guiData.stamina.data then
+                local data, conn = createStaminaBarGUI()
+                guiData.stamina.data = data
+                guiData.stamina.conn = conn
+                data.gui.Enabled = true
+            else
+                guiData.stamina.data.gui.Enabled = true
+            end
+        else
+            if guiData.stamina.data then
+                guiData.stamina.data.gui.Enabled = false
+            end
+        end
+    end,
+})
+
+HUDGroup:AddToggle("HudPing", {
+    Text = "Ping Display",
+    Default = Config.hud.ping,
+    Callback = function(val)
+        Config.hud.ping = val
+        markConfigDirty()
+        if val then
+            if not guiData.ping.data then
+                local data, conn = createPingDisplayGUI()
+                guiData.ping.data = data
+                guiData.ping.conn = conn
+                data.gui.Enabled = true
+            else
+                guiData.ping.data.gui.Enabled = true
+            end
+        else
+            if guiData.ping.data then
+                guiData.ping.data.gui.Enabled = false
+            end
+        end
+    end,
+})
+
+HUDGroup:AddToggle("HudFPS", {
+    Text = "FPS Display",
+    Default = Config.hud.fps,
+    Callback = function(val)
+        Config.hud.fps = val
+        markConfigDirty()
+        if val then
+            if not guiData.fps.data then
+                local data, conn = createFPSDisplayGUI()
+                guiData.fps.data = data
+                guiData.fps.conn = conn
+                data.gui.Enabled = true
+            else
+                guiData.fps.data.gui.Enabled = true
+            end
+        else
+            if guiData.fps.data then
+                guiData.fps.data.gui.Enabled = false
+            end
+        end
+    end,
+})
+
+HUDGroup:AddToggle("HudCombatTimer", {
+    Text = "Combat Timer",
+    Default = Config.hud.combatTimer,
+    Callback = function(val)
+        Config.hud.combatTimer = val
+        markConfigDirty()
+        if val then
+            if not guiData.combatTimer.data then
+                local data, conn = createCombatTimerGUI()
+                guiData.combatTimer.data = data
+                guiData.combatTimer.conn = conn
+                data.gui.Enabled = true
+            else
+                guiData.combatTimer.data.gui.Enabled = true
+            end
+        else
+            if guiData.combatTimer.data then
+                guiData.combatTimer.data.gui.Enabled = false
+            end
+        end
+    end,
+})
+
+local StatsGroup = Tabs.Main:AddRightGroupbox("Stats")
+StatsGroup:AddToggle("InfStamina", {
+    Text = "Infinite Stamina",
+    Default = Config.misc.infStamina,
+    Callback = function(val)
+        Config.misc.infStamina = val
+        markConfigDirty()
+    end,
+})
+StatsGroup:AddToggle("InfHealth", {
+    Text = "Infinite Health",
+    Default = Config.misc.infHealth,
+    Callback = function(val)
+        Config.misc.infHealth = val
+        markConfigDirty()
+        if val then
+            RunService.Heartbeat:Connect(function()
+                if Config.misc.infHealth then
+                    local char = LocalPlayer.Character
+                    if char then
+                        local hum = char:FindFirstChildOfClass("Humanoid")
+                        if hum then hum.Health = hum.MaxHealth end
+                    end
+                end
+            end)
+        end
+    end,
+})
+StatsGroup:AddToggle("InfJump", {
+    Text = "Infinite Jump",
+    Default = Config.misc.infJump,
+    Callback = function(val)
+        Config.misc.infJump = val
+        markConfigDirty()
+        if val then
+            RunService.Heartbeat:Connect(function()
+                if Config.misc.infJump then
+                    local char = LocalPlayer.Character
+                    if char then
+                        local hum = char:FindFirstChildOfClass("Humanoid")
+                        if hum then hum.JumpPower = 100 end
+                    end
+                end
+            end)
+        end
+    end,
+})
+StatsGroup:AddToggle("AutoSprint", {
+    Text = "Auto Sprint",
+    Default = Config.misc.autoSprint,
+    Callback = function(val)
+        Config.misc.autoSprint = val
+        markConfigDirty()
+        if val then
+            RunService.Heartbeat:Connect(function()
+                if Config.misc.autoSprint then
+                    local char = LocalPlayer.Character
+                    if char then
+                        local hum = char:FindFirstChildOfClass("Humanoid")
+                        if hum then hum.WalkSpeed = 24 end
+                    end
+                end
+            end)
+        end
+    end,
+})
+StatsGroup:AddToggle("NoFallDamage", {
+    Text = "No Fall Damage",
+    Default = Config.misc.noFall,
+    Callback = function(val)
+        Config.misc.noFall = val
+        markConfigDirty()
+    end,
+})
+StatsGroup:AddSlider("WalkSpeed", {
+    Text = "Walk Speed",
+    Default = Config.misc.walkSpeed,
+    Min = 10,
+    Max = 100,
+    Rounding = 0,
+    Callback = function(val)
+        Config.misc.walkSpeed = val
+        markConfigDirty()
+        local char = LocalPlayer.Character
+        if char then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum then hum.WalkSpeed = val end
+        end
+    end,
+})
+StatsGroup:AddSlider("JumpPower", {
+    Text = "Jump Power",
+    Default = Config.misc.jumpPower,
+    Min = 20,
+    Max = 200,
+    Rounding = 0,
+    Callback = function(val)
+        Config.misc.jumpPower = val
+        markConfigDirty()
+        local char = LocalPlayer.Character
+        if char then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum then hum.JumpPower = val end
+        end
+    end,
+})
+
+--// ============================ Tab: Combat ============================
+local ParryGroup = Tabs.Combat:AddLeftGroupbox("Auto Parry")
+
+ParryGroup:AddToggle("AutoParry", {
+    Text = "Auto Parry (Master)",
+    Default = Config.autoParry.master,
+    Callback = function(val) Config.autoParry.master = val; markConfigDirty() end,
+})
+ParryGroup:AddToggle("AutoAll", {
+    Text = "Auto-Parry ALL Attacks",
+    Default = Config.autoParry.autoAll,
+    Callback = function(val) Config.autoParry.autoAll = val; markConfigDirty() end,
+})
+ParryGroup:AddToggle("AutoDodge", {
+    Text = "Auto-Dodge Rear Attacks",
+    Default = Config.autoParry.autoDodge,
+    Callback = function(val) Config.autoParry.autoDodge = val; markConfigDirty() end,
+})
+
+local NoteGroup = Tabs.Combat:AddLeftGroupbox("Important Note")
+NoteGroup:AddLabel("[Auto Parry (Master)] is currently")
+NoteGroup:AddLabel("Under Maintenance, please use:")
+NoteGroup:AddLabel("[Auto Parry (Legacy)] Instead!")
+
+local AutoCombatGroup = Tabs.Combat:AddRightGroupbox("Auto Combat")
+AutoCombatGroup:AddToggle("AutoPunch", {
+    Text = "Auto Punch (M1)",
+    Default = Config.autoCombat.punch,
+    Callback = function(val) Config.autoCombat.punch = val; markConfigDirty() end,
+})
+AutoCombatGroup:AddToggle("AutoHeavy", {
+    Text = "Auto Heavy (M2)",
+    Default = Config.autoCombat.heavy,
+    Callback = function(val) Config.autoCombat.heavy = val; markConfigDirty() end,
+})
+AutoCombatGroup:AddToggle("AutoGrip", {
+    Text = "Auto Grip (B)",
+    Default = Config.autoCombat.grip,
+    Callback = function(val) Config.autoCombat.grip = val; markConfigDirty() end,
+})
+AutoCombatGroup:AddToggle("AutoCarry", {
+    Text = "Auto Carry (V)",
+    Default = Config.autoCombat.carry,
+    Callback = function(val) Config.autoCombat.carry = val; markConfigDirty() end,
+})
+AutoCombatGroup:AddToggle("AutoSprintAttack", {
+    Text = "Auto Sprint Attack",
+    Default = Config.autoCombat.sprintAttack,
+    Tooltip = "Automatically attack while sprinting",
+    Callback = function(val) Config.autoCombat.sprintAttack = val; markConfigDirty() end,
+})
+
+local CombatSettingsGroup = Tabs.Combat:AddLeftGroupbox("Combat Settings")
+CombatSettingsGroup:AddSlider("M1Delay", {
+    Text = "M1 Hit Delay (s)",
+    Default = Config.combatSettings.m1Delay,
+    Min = 0.05,
+    Max = 0.5,
+    Rounding = 2,
+    Suffix = "s",
+    Callback = function(val) Config.combatSettings.m1Delay = val; markConfigDirty() end,
+})
+CombatSettingsGroup:AddSlider("M2Delay", {
+    Text = "M2 Hit Delay (s)",
+    Default = Config.combatSettings.m2Delay,
+    Min = 0.1,
+    Max = 1.0,
+    Rounding = 2,
+    Suffix = "s",
+    Callback = function(val) Config.combatSettings.m2Delay = val; markConfigDirty() end,
+})
+CombatSettingsGroup:AddSlider("AttackRange", {
+    Text = "Attack Range (studs)",
+    Default = Config.combatSettings.attackRange,
+    Min = 5,
+    Max = 25,
+    Rounding = 0,
+    Suffix = " studs",
+    Callback = function(val) Config.combatSettings.attackRange = val; markConfigDirty() end,
+})
+CombatSettingsGroup:AddSlider("HeavyRange", {
+    Text = "Heavy Attack Range (studs)",
+    Default = Config.combatSettings.heavyRange,
+    Min = 5,
+    Max = 20,
+    Rounding = 0,
+    Suffix = " studs",
+    Callback = function(val) Config.combatSettings.heavyRange = val; markConfigDirty() end,
+})
+CombatSettingsGroup:AddSlider("BlockRange", {
+    Text = "Block Range (studs)",
+    Default = Config.combatSettings.blockRange,
+    Min = 5,
+    Max = 20,
+    Rounding = 0,
+    Suffix = " studs",
+    Callback = function(val) Config.combatSettings.blockRange = val; markConfigDirty() end,
+})
+
+local AssistGroup = Tabs.Combat:AddRightGroupbox("Combat Assist")
+AssistGroup:AddToggle("BlockAssist", {
+    Text = "Block Assist (Look)",
+    Default = Config.combatAssist.blockLook,
+    Tooltip = "Auto-look at attacker when blocking",
+    Callback = function(val) Config.combatAssist.blockLook = val; markConfigDirty() end,
+})
+AssistGroup:AddToggle("AutoLook", {
+    Text = "Auto Look (Punch Assist)",
+    Default = Config.combatAssist.autoLook,
+    Tooltip = "Lock onto enemy during attacks",
+    Callback = function(val) Config.combatAssist.autoLook = val; markConfigDirty() end,
+})
+AssistGroup:AddToggle("AntiGrapple", {
+    Text = "Anti-Grapple",
+    Default = Config.combatAssist.antiGrapple,
+    Tooltip = "Automatically escape grapples",
+    Callback = function(val) Config.combatAssist.antiGrapple = val; markConfigDirty() end,
+})
+AssistGroup:AddToggle("AutoBlock", {
+    Text = "Auto Block",
+    Default = Config.combatAssist.autoBlock,
+    Tooltip = "Automatically block when enemy is near",
+    Callback = function(val) Config.combatAssist.autoBlock = val; markConfigDirty() end,
+})
+AssistGroup:AddToggle("AutoParryLegacy", {
+    Text = "Auto Parry Legacy (Working)",
+    Default = Config.combatAssist.autoParryLegacy,
+    Tooltip = "Legacy auto-parry for all attacks - This is the working version",
+    Callback = function(val) Config.combatAssist.autoParryLegacy = val; markConfigDirty() end,
+})
+
+--// ============================ Tab: Auto Parry ============================
+local ParrySettingsGroup = Tabs.AutoParry:AddLeftGroupbox("Parry Settings")
+ParrySettingsGroup:AddSlider("TimingOffset", {
+    Text = "Timing Offset (ms)",
+    Default = Config.parrySettings.offset,
+    Min = -200,
+    Max = 200,
+    Rounding = 0,
+    Suffix = "ms",
+    Callback = function(val) Config.parrySettings.offset = val; markConfigDirty() end,
+})
+ParrySettingsGroup:AddSlider("BlockHold", {
+    Text = "Block Hold (ms)",
+    Default = Config.parrySettings.blockHold,
+    Min = 100,
+    Max = 700,
+    Rounding = 0,
+    Suffix = "ms",
+    Callback = function(val) Config.parrySettings.blockHold = val; markConfigDirty() end,
+})
+ParrySettingsGroup:AddSlider("MaxRange", {
+    Text = "Max Range (studs)",
+    Default = Config.parrySettings.maxRange,
+    Min = 5,
+    Max = 30,
+    Rounding = 0,
+    Suffix = " studs",
+    Callback = function(val) Config.parrySettings.maxRange = val; markConfigDirty() end,
+})
+ParrySettingsGroup:AddSlider("DodgeAngle", {
+    Text = "Dodge Angle (degrees)",
+    Default = Config.parrySettings.dodgeAngle,
+    Min = 30,
+    Max = 135,
+    Rounding = 0,
+    Suffix = "°",
+    Callback = function(val) Config.parrySettings.dodgeAngle = val; markConfigDirty() end,
+})
+
+local CustomParriesGroup = Tabs.AutoParry:AddRightGroupbox("Custom Parries")
+CustomParriesGroup:AddInput("AnimId", { Text = "Animation ID", Default = "", Placeholder = "e.g. 72352073483435" })
+CustomParriesGroup:AddInput("AnimName", { Text = "Name", Default = "", Placeholder = "e.g. M1 Combo Hit 3" })
+CustomParriesGroup:AddInput("AnimDelay", { Text = "Hit Time (s)", Default = "0.35", Numeric = true })
+CustomParriesGroup:AddButton({
+    Text = "Save / Update ID",
+    Func = function()
+        local id = Options.AnimId.Value:match("%d+")
+        if not id then Library:Notify({ Title = "Error", Description = "Enter a valid animation ID", Time = 2 }) return end
+        local delay = tonumber(Options.AnimDelay.Value) or 0.35
+        local name = Options.AnimName.Value ~= "" and Options.AnimName.Value or ("Anim " .. id)
+        Config.parries[id] = { name = name, delay = math.max(delay, 0) }
+        markConfigDirty()
+        Library:Notify({ Title = "Parry Saved", Description = name, Time = 2 })
+    end,
+})
+CustomParriesGroup:AddButton({
+    Text = "Delete All",
+    Func = function()
+        Config.parries = {}
+        markConfigDirty()
+        Library:Notify({ Title = "Parry Deleted", Description = "All custom parries removed", Time = 2 })
+    end,
+})
+
+--// ============================ Tab: Auto Rhythm ============================
+local RhythmGroup = Tabs.AutoRhythm:AddLeftGroupbox("Auto Rhythm")
+RhythmGroup:AddToggle("AutoRhythm", {
+    Text = "Auto Rhythm",
+    Default = Config.autoRhythm.master,
+    Tooltip = "Autoplay the rhythm minigame",
+    Callback = function(val) Config.autoRhythm.master = val; markConfigDirty() end,
+})
+
+local RhythmChancesGroup = Tabs.AutoRhythm:AddRightGroupbox("Hit Chances")
+local rhythmOrder = { "Perfect", "Good", "Okay", "Bad", "Miss" }
+local rhythmDefaults = { 70, 15, 10, 4, 1 }
+for i, name in ipairs(rhythmOrder) do
+    RhythmChancesGroup:AddSlider("Rhythm" .. name, {
+        Text = name .. " %",
+        Default = Config.autoRhythm[string.lower(name)] or rhythmDefaults[i],
+        Min = 0,
+        Max = 100,
+        Rounding = 0,
+        Suffix = "%",
+        Callback = function(val)
+            local key = string.lower(name)
+            Config.autoRhythm[key] = val
+            markConfigDirty()
+        end,
+    })
+end
+
+local BballGroup = Tabs.AutoRhythm:AddLeftGroupbox("Basketball")
+BballGroup:AddToggle("AutoGreenShot", {
+    Text = "Auto Green Shot",
+    Default = Config.autoRhythm.bballGreen,
+    Tooltip = "Auto-release every shot dead-center in the green zone",
+    Callback = function(val) Config.autoRhythm.bballGreen = val; markConfigDirty() end,
+})
+BballGroup:AddToggle("AutoSteal", {
+    Text = "Auto Steal",
+    Default = Config.autoRhythm.autoSteal,
+    Tooltip = "Automatically steal the ball",
+    Callback = function(val) Config.autoRhythm.autoSteal = val; markConfigDirty() end,
+})
+BballGroup:AddLabel("Hold your shoot key/button, the shot is released for you at the perfect moment.")
+
+--// ============================ Tab: Misc/Fun ============================
+local PlayerGroup = Tabs.Misc:AddLeftGroupbox("Player")
+PlayerGroup:AddToggle("NoSlow", {
+    Text = "No-Slow",
+    Default = Config.misc.noSlow,
+    Tooltip = "Remove stun/ragdoll effects",
+    Callback = function(val)
+        Config.misc.noSlow = val
+        markConfigDirty()
+        if val then activateNoSlow() end
+    end,
+})
+PlayerGroup:AddToggle("Noclip", {
+    Text = "Noclip",
+    Default = Config.misc.noclip,
+    Tooltip = "Walk through walls",
+    Callback = function(val)
+        Config.misc.noclip = val
+        markConfigDirty()
+        if not val then _noclipRestore() end
+    end,
+})
+PlayerGroup:AddToggle("AutoRespawn", {
+    Text = "Auto Respawn",
+    Default = Config.misc.autoRespawn,
+    Tooltip = "Automatically respawn on death",
+    Callback = function(val) Config.misc.autoRespawn = val; markConfigDirty() end,
+})
+PlayerGroup:AddToggle("AntiRagdoll", {
+    Text = "Anti-Ragdoll",
+    Default = Config.misc.antiRagdoll,
+    Tooltip = "Prevent being ragdolled",
+    Callback = function(val) Config.misc.antiRagdoll = val; markConfigDirty() end,
+})
+PlayerGroup:AddToggle("AntiStun", {
+    Text = "Anti-Stun",
+    Default = Config.misc.antiStun,
+    Tooltip = "Prevent being stunned",
+    Callback = function(val) Config.misc.antiStun = val; markConfigDirty() end,
+})
+
+local VisualsGroup = Tabs.Misc:AddRightGroupbox("Visuals")
+VisualsGroup:AddToggle("Fullbright", {
+    Text = "Fullbright",
+    Default = Config.misc.fullbright,
+    Tooltip = "Lift ambient lighting",
+    Callback = function(val)
+        Config.misc.fullbright = val
+        markConfigDirty()
+        if val then _enableFullbright() else if _fullbrightConn then _fullbrightConn:Disconnect(); _fullbrightConn = nil end end
+    end,
+})
+VisualsGroup:AddToggle("NoFog", {
+    Text = "No Fog",
+    Default = Config.misc.noFog,
+    Tooltip = "Remove fog entirely",
+    Callback = function(val)
+        Config.misc.noFog = val
+        markConfigDirty()
+        if val then _enableNoFog() end
+    end,
+})
+VisualsGroup:AddToggle("RemoveEffects", {
+    Text = "Remove Textures & Effects",
+    Default = Config.misc.removeEffects,
+    Tooltip = "Remove textures, particles, and effects",
+    Callback = function(val)
+        Config.misc.removeEffects = val
+        markConfigDirty()
+        if val then removeAllTexturesAndEffects() end
+    end,
+})
+VisualsGroup:AddToggle("DisableShadows", {
+    Text = "Disable Shadows",
+    Default = Config.misc.disableShadows,
+    Callback = function(val)
+        Config.misc.disableShadows = val
+        markConfigDirty()
+        _disableShadows()
+    end,
+})
+VisualsGroup:AddToggle("DisableBloom", {
+    Text = "Disable Bloom",
+    Default = Config.misc.disableBloom,
+    Callback = function(val)
+        Config.misc.disableBloom = val
+        markConfigDirty()
+        _disableBloom()
+    end,
+})
+
+local UtilityGroup = Tabs.Misc:AddLeftGroupbox("Utility")
+UtilityGroup:AddToggle("HideName", {
+    Text = "Hide Name",
+    Default = Config.misc.hideName,
+    Tooltip = "Hide your nameplate",
+    Callback = function(val)
+        Config.misc.hideName = val
+        markConfigDirty()
+        setNameVisibility(not val)
+    end,
+})
+UtilityGroup:AddToggle("UnlockFPS", {
+    Text = "Unlock FPS",
+    Default = Config.misc.unlockFPS,
+    Tooltip = "Remove FPS cap",
+    Callback = function(val)
+        Config.misc.unlockFPS = val
+        markConfigDirty()
+        unlockFPS()
+    end,
+})
+UtilityGroup:AddToggle("AntiAFK", {
+    Text = "Anti-AFK",
+    Default = Config.misc.antiAfk,
+    Tooltip = "Prevent being kicked for AFK",
+    Callback = function(val) Config.misc.antiAfk = val; markConfigDirty() end,
+})
+
+local TeleportGroup = Tabs.Misc:AddRightGroupbox("Teleport")
+local teleportDropdown = TeleportGroup:AddDropdown("TeleportTarget", {
+    Values = refreshTeleportDropdown(),
+    Default = Config.teleport.target or "",
+    Text = "Target Player",
+    Tooltip = "Select a player to teleport to",
+    Callback = function(val) Config.teleport.target = val; markConfigDirty() end,
+})
+TeleportGroup:AddButton({
+    Text = "Teleport",
+    Func = function()
+        local targetName = Config.teleport.target
+        if not targetName or targetName == "" or targetName == "(no players)" then
+            Library:Notify({ Title = "Error", Description = "Select a player first", Time = 2 })
+            return
+        end
+        local target = Players:FindFirstChild(targetName)
+        if not target or not target.Character then
+            Library:Notify({ Title = "Error", Description = "Target not found or no character", Time = 2 })
+            return
+        end
+        local tRoot = target.Character:FindFirstChild("HumanoidRootPart")
+        local myChar = LocalPlayer.Character
+        local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if tRoot and myRoot then
+            myRoot.CFrame = tRoot.CFrame
+            Library:Notify({ Title = "Teleport", Description = "Teleported to " .. targetName, Time = 2 })
+        end
+    end,
+})
+
+Players.PlayerAdded:Connect(function()
+    teleportDropdown:SetValues(refreshTeleportDropdown())
+end)
+Players.PlayerRemoving:Connect(function()
+    teleportDropdown:SetValues(refreshTeleportDropdown())
+end)
+
+--// ============================ Tab: UI Settings ============================
+local MenuGroup = Tabs.UISettings:AddLeftGroupbox("Menu")
+MenuGroup:AddButton({
+    Text = "Unload",
+    Func = function()
+        for _, data in pairs(guiData) do
+            if data.conn then pcall(data.conn.Disconnect, data.conn) end
+            if data.data and data.data.gui then pcall(data.data.gui.Destroy, data.data.gui) end
+        end
+        if _fullbrightConn then _fullbrightConn:Disconnect(); _fullbrightConn = nil end
+        if _fogConn then _fogConn:Disconnect(); _fogConn = nil end
+        if _noSlowConn then _noSlowConn:Disconnect(); _noSlowConn = nil end
+        if _noclipConn then _noclipConn:Disconnect(); _noclipConn = nil end
+        Library:Unload()
+        _G._gakuranHubUnload = nil
+    end,
+})
+MenuGroup:AddLabel("Menu bind"):AddKeyPicker("MenuKeybind", { Default = "RightShift", NoUI = true, Text = "Menu keybind" })
+Library.ToggleKeybind = Options.MenuKeybind
+
+ThemeManager:SetLibrary(Library)
+SaveManager:SetLibrary(Library)
+SaveManager:IgnoreThemeSettings()
+SaveManager:SetIgnoreIndexes({ "MenuKeybind", "AnimId", "AnimName", "AnimDelay" })
+ThemeManager:SetFolder("GakuranHub")
+SaveManager:SetFolder("GakuranHub")
+SaveManager:BuildConfigSection(Tabs.UISettings)
+ThemeManager:ApplyToTab(Tabs.UISettings)
+
+--// ============================ Init ============================
+Library:Notify({ Title = "Gakuran Hub Loaded", Description = "[Gakuran] - [V1.0.0] made by YewsWsi", Time = 5 })
+
+_G._gakuranHubUnload = function()
+    for _, data in pairs(guiData) do
+        if data.conn then pcall(data.conn.Disconnect, data.conn) end
+        if data.data and data.data.gui then pcall(data.data.gui.Destroy, data.data.gui) end
+    end
+    if _fullbrightConn then _fullbrightConn:Disconnect(); _fullbrightConn = nil end
+    if _fogConn then _fogConn:Disconnect(); _fogConn = nil end
+    if _noSlowConn then _noSlowConn:Disconnect(); _noSlowConn = nil end
+    if _noclipConn then _noclipConn:Disconnect(); _noclipConn = nil end
+    Library:Unload()
+    _G._gakuranHubUnload = nil
+end
